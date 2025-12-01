@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MediConnect - Notification Bridge</title>
+    <link rel="manifest" href="/manifest.json">
+    <script>
+        console.log("🚀 MediConnect Notification Bridge iniciando...");
+
+        // Registrar Service Worker
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', function () {
+                navigator.serviceWorker.register('/service-worker.js')
+                    .then(function (registration) {
+                        console.log('✅ Service Worker registrado:', registration.scope);
+
+                        // Solicitar permisos de notificación después de registrar SW
+                        if ('Notification' in window && Notification.permission === 'default') {
+                            Notification.requestPermission().then(function (permission) {
+                                console.log('📢 Permiso de notificaciones:', permission);
+                            });
+                        }
+                    })
+                    .catch(function (error) {
+                        console.error('❌ Error registrando Service Worker:', error);
+                    });
+            });
+        } else {
+            console.warn('⚠️ Service Workers no soportados en este navegador');
+        }
+
+        // Función global para mostrar notificaciones
+        window.showMediConnectNotification = function (title, body, options = {}) {
+            console.log("🔔 showMediConnectNotification llamada:", title, body);
+
+            // Opción 1: Usar Service Worker (PREFERIDO para PWA)
+            if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+                navigator.serviceWorker.controller.postMessage({
+                    type: 'SHOW_NOTIFICATION',
+                    title: title,
+                    body: body,
+                    icon: options.icon || '/icon.png',
+                    tag: options.tag || 'cita-' + Date.now(),
+                    vibrate: options.vibrate || [200, 100, 200]
+                });
+                console.log("✅ Mensaje enviado al Service Worker");
+                return true;
+            }
+
+            // Opción 2: Usar Notification API directamente (fallback)
+            if ('Notification' in window) {
+                if (Notification.permission === 'granted') {
+                    try {
+                        const notification = new Notification(title, {
+                            body: body,
+                            icon: options.icon || '/icon.png',
+                            badge: '/icon.png',
+                            vibrate: options.vibrate || [200, 100, 200],
+                            requireInteraction: false,
+                            tag: options.tag || 'mediconnect-' + Date.now()
+                        });
+                        console.log("✅ Notificación directa mostrada");
+
+                        // Auto-cerrar después de 10 segundos
+                        setTimeout(() => notification.close(), 10000);
+                        return true;
+                    } catch (error) {
+                        console.error("❌ Error mostrando notificación:", error);
+                    }
+                } else if (Notification.permission === 'default') {
+                    Notification.requestPermission().then(function (permission) {
+                        if (permission === 'granted') {
+                            const notification = new Notification(title, {
+                                body: body,
+                                icon: options.icon || '/icon.png',
+                                badge: '/icon.png',
+                                vibrate: options.vibrate || [200, 100, 200]
+                            });
+                            console.log("✅ Notificación mostrada después de pedir permiso");
+                            setTimeout(() => notification.close(), 10000);
+                        }
+                    });
+                    return true;
+                } else {
+                    console.warn("⚠️ Permisos de notificación denegados");
+                }
+            }
+
+            console.warn("❌ No se pudo mostrar la notificación");
+            return false;
+        };
+
+        // Monitorear localStorage para nuevas notificaciones
+        if (window.localStorage) {
+            let lastNotificationCheck = null;
+
+            setInterval(function () {
+                try {
+                    const pendingNotif = window.localStorage.getItem('pending_notification');
+
+                    // Solo procesar si hay una notificación y es diferente a la última
+                    if (pendingNotif && pendingNotif !== lastNotificationCheck) {
+                        lastNotificationCheck = pendingNotif;
+
+                        const data = JSON.parse(pendingNotif);
+                        console.log("📬 Notificación pendiente detectada:", data);
+
+                        window.showMediConnectNotification(data.title, data.body, {
+                            icon: data.icon,
+                            tag: data.tag,
+                            vibrate: data.vibrate
+                        });
+
+                        // Limpiar después de mostrar
+                        window.localStorage.removeItem('pending_notification');
+                        lastNotificationCheck = null;
+                    }
+                } catch (e) {
+                    console.error("❌ Error procesando notificación pendiente:", e);
+                }
+            }, 500); // Revisar cada 500ms para mejor responsividad
+        }
+
+        // Solicitar permiso de notificaciones al cargar (si aún no se ha pedido)
+        window.addEventListener('load', function () {
+            if ('Notification' in window && Notification.permission === 'default') {
+                // Esperar 2 segundos antes de pedir permiso para no ser intrusivo
+                setTimeout(function () {
+                    Notification.requestPermission().then(function (permission) {
+                        console.log("📢 Permiso de notificaciones solicitado:", permission);
+                    });
+                }, 2000);
+            }
+        });
+
+        console.log("✅ MediConnect Notification Bridge cargado completamente");
+    </script>
+</head>
+
+<body
+    style="font-family: system-ui, -apple-system, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; background-color: #F5F6FA; color: #031D47;">
+    <div
+        style="text-align: center; padding: 20px; background: white; border-radius: 20px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); max-width: 90%;">
+        <h2 style="margin-top: 0;">Activar Notificaciones</h2>
+        <p>Para recibir alertas de tus citas, necesitamos tu permiso.</p>
+        <button id="btn-permisos"
+            style="background-color: #031D47; color: white; border: none; padding: 15px 30px; border-radius: 10px; font-size: 16px; font-weight: bold; cursor: pointer; margin-top: 10px;">
+            🔔 Permitir Notificaciones
+        </button>
+        <p id="estado" style="margin-top: 15px; font-size: 14px; color: #666;"></p>
+    </div>
+
+    <script>
+        const btn = document.getElementById('btn-permisos');
+        const estado = document.getElementById('estado');
+
+        function actualizarEstado() {
+            if (Notification.permission === 'granted') {
+                estado.textContent = "✅ Notificaciones activadas. Puedes cerrar esta ventana.";
+                estado.style.color = "green";
+                btn.style.display = "none";
+            } else if (Notification.permission === 'denied') {
+                estado.textContent = "❌ Permiso denegado. Habilítalo en la configuración del navegador.";
+                estado.style.color = "red";
+            } else {
+                estado.textContent = "Esperando permiso...";
+            }
+        }
+
+        btn.addEventListener('click', function () {
+            Notification.requestPermission().then(function (permission) {
+                actualizarEstado();
+                if (permission === 'granted') {
+                    // Prueba inmediata
+                    new Notification("¡MediConnect!", { body: "Notificaciones activadas correctamente" });
+                }
+            });
+        });
+
+        actualizarEstado();
+    </script>
+</body>
+
+</html>
